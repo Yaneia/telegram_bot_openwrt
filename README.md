@@ -16,7 +16,7 @@ Telegram Bot and static Telegram Mini App (`webapp/`) for managing and monitorin
 
 1. **🏠 Dashboard (`home`)** *(Whitelisted `user` & `admin`)*
    - **Home Power (ATS)** ([`ats_client.py`](ats_client.py)): TOMZN WiFi ATS (`Source A = DTEK` / `Source B = Management Company`), 3-phase voltage/current/power monitoring, and short admin Telegram transition alerts (mode, reason, previous mode duration; no per-phase stats). Each admin can subscribe/unsubscribe to these alerts, and admins can add/remove extra chats/topics for the second bot, from the bot (`/ats_notify` or **⚡ АВР → 🔔 Уведомления**) or from the Mini App (**DTEK** tab → «Уведомления АВР»; stored in `ats_notify.json`, admins are subscribed by default). The second bot itself is configured via `ats.notify` (`bot_token`, `chat_id`, optional `thread_id`; or `ATS_NOTIFY_BOT_TOKEN`, `ATS_NOTIFY_CHAT_ID`, `ATS_NOTIFY_THREAD_ID` in `.env`).
-   - **EcoFlow Delta2** ([`ecoflow_client.py`](ecoflow_client.py)): Battery SoC (main + extra battery), input/output watts, remaining time, and low-battery alerts via `go-ecoflow-exporter`.
+   - **EcoFlow Delta2** ([`ecoflow_client.py`](ecoflow_client.py)): Battery SoC (main + extra battery), input/output watts, remaining time, and low-battery alerts via direct EcoFlow Developer Open API (`ECOFLOW_ACCESS_KEY` / `ECOFLOW_SECRET_KEY` in `settings.yaml` or `.env`).
    - **Guest Wi-Fi**: Unified status and toggles across OpenWrt guest interfaces (`wifinet5`, `wifinet6`) and UniFi Guest WLANs.
    - **AdGuard Home** ([`adguard_client.py`](adguard_client.py)): DNS filtering status, pause timer (`10m`, `30m`, `60m`), and query statistics.
 
@@ -42,7 +42,7 @@ Push the repository to GitHub and enable **Settings → Pages → Build and depl
 Copy [`settings.yaml.example`](settings.yaml.example) to `settings.yaml` and set:
 - `bot_token` and `admin_user_ids`
 - `webapp.static_url` (your GitHub Pages / Cloudflare Pages URL)
-- `routers`, and optional sections `adguard`, `unifi`, `dtek` (`enabled: true`), `wake_on_lan_hosts`, `ats` (can also load `ATS_IP`, `ATS_LOCAL_KEY`, `WITNESS_*` from `.env`), `ecoflow`, `logging` (rotating file log in `log/bot.log`, disable with `logging.enabled: false`; bot tokens are redacted).
+- `routers`, and optional sections `adguard`, `unifi`, `dtek` (`enabled: true`), `wake_on_lan_hosts`, `ats` (can also load `ATS_IP`, `ATS_LOCAL_KEY`, `WITNESS_*` from `.env`), `ecoflow` (can also load `ECOFLOW_ACCESS_KEY`, `ECOFLOW_SECRET_KEY`, `ECOFLOW_DEVICE_SN`, `ECOFLOW_REGION` from `.env`), `logging` (rotating file log in `log/bot.log`, disable with `logging.enabled: false`; bot tokens are redacted).
 
 Keep secrets private (`chmod 600 settings.yaml .env`) and never commit them.
 

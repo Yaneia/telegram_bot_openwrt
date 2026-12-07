@@ -150,7 +150,7 @@ export function renderEcoflowSection(ef) {
   if (!ef.ok) {
     badge.className = "status-badge status-err";
     badge.textContent = "Офлайн";
-    sub.textContent = ef.error || "Нет связи с go-ecoflow-exporter";
+    sub.textContent = ef.error || "Нет связи с EcoFlow API";
     progWrap.hidden = true;
     statsGrid.hidden = true;
     return;

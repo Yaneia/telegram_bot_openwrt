@@ -86,11 +86,15 @@ ats:
       ip: "192.168.1.40"
       local_key: ""
 
-# Optional: EcoFlow Delta2 (+ Extra Battery) via go-ecoflow-exporter Prometheus /metrics
+# Optional: EcoFlow Delta2 (+ Extra Battery) via EcoFlow Developer Open API
+# Credentials can also be provided via .env: ECOFLOW_ACCESS_KEY, ECOFLOW_SECRET_KEY, ECOFLOW_DEVICE_SN
 ecoflow:
   enabled: true
-  metrics_url: "http://127.0.0.1:2112/metrics"
+  access_key: ""                              # EcoFlow Developer Access Key (or ECOFLOW_ACCESS_KEY in .env)
+  secret_key: ""                              # EcoFlow Developer Secret Key (or ECOFLOW_SECRET_KEY in .env)
+  region: "eu"                                # "eu" (api-e.ecoflow.com), "us" (api-a.ecoflow.com), "global"
   name: "Delta2"
-  device_sn: ""                               # Optional if exporter monitors multiple devices
+  device_sn: ""                               # Optional: auto-discovered from /device/list if empty
   low_battery_percent: 20                     # Alert admins when discharging below this % (0 = disable)
   notify_admins: true
+  poll_interval_sec: 30                       # Background polling interval in seconds

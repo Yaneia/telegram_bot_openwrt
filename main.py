@@ -376,7 +376,7 @@ def create_runtime(
     ats_parsed_cfg = build_ats_config_from_settings_or_env(settings.get("ats"), base_dir)
     ats: Optional[AtsClient] = AtsClient(ats_parsed_cfg) if ats_parsed_cfg else None
 
-    ecoflow_parsed_cfg = build_ecoflow_config(settings.get("ecoflow"))
+    ecoflow_parsed_cfg = build_ecoflow_config(settings.get("ecoflow"), base_dir)
     ecoflow: Optional[EcoflowClient] = EcoflowClient(ecoflow_parsed_cfg) if ecoflow_parsed_cfg else None
 
     bot_token = str(settings["bot_token"])

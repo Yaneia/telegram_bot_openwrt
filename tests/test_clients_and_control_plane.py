@@ -21,7 +21,15 @@ from ats_client import AtsClient, AtsConfig
 from auth import AccessManager
 from control_plane import ControlPlane
 from dtek_client import DtekClient, DtekConfig
-from ecoflow_client import EcoflowClient, EcoflowConfig
+from ecoflow_client import (
+    ECOFLOW_EU_API_URL,
+    ECOFLOW_US_API_URL,
+    EcoflowClient,
+    EcoflowConfig,
+    EcoflowError,
+    build_ecoflow_config,
+    sign_ecoflow_request,
+)
 from openwrt_client import OpenWrtClient, OpenWrtError, RouterConfig
 from rpc_bridge import (
     ServerlessRpcBridge,
@@ -175,66 +183,164 @@ class TestClientRefactoring(unittest.TestCase):
 
     def test_ecoflow_remain_time_discharging_vs_charging(self):
         class _FakeResp:
-            def __init__(self, text):
-                self.text = text
+            def __init__(self, payload):
+                self._payload = payload
 
             def raise_for_status(self):
                 pass
 
-        ef = EcoflowClient(EcoflowConfig(enabled=True, name="Delta2"))
+            def json(self):
+                return self._payload
 
-        # Discharging with chg_remain_time=0 and pd_remain_time=0 must pick dsg_remain_time
-        prom_dsg = "\n".join([
-            'ecoflow_bms_ems_status_f32_lcd_show_soc{device="D2"} 94',
-            'ecoflow_pd_watts_in_sum{device="D2"} 64',
-            'ecoflow_pd_watts_out_sum{device="D2"} 101',
-            'ecoflow_pd_remain_time{device="D2"} 0',
-            'ecoflow_bms_ems_status_chg_remain_time{device="D2"} 0',
-            'ecoflow_bms_ems_status_dsg_remain_time{device="D2"} 420',
-        ])
-        ef._session.get = lambda *a, **kw: _FakeResp(prom_dsg)
+        ef = EcoflowClient(
+            EcoflowConfig(
+                enabled=True,
+                access_key="ak_test",
+                secret_key="sk_test",
+                device_sn="D2_SN",
+                name="Delta2",
+            )
+        )
+
+        # Discharging with chgRemainTime=0 and pd.remainTime=0 must pick dsgRemainTime
+        ef._session.get = lambda *a, **kw: _FakeResp({
+            "code": "0",
+            "message": "Success",
+            "data": {
+                "bms_emsStatus.f32LcdShowSoc": 94,
+                "pd.wattsInSum": 64,
+                "pd.wattsOutSum": 101,
+                "pd.remainTime": 0,
+                "bms_emsStatus.chgRemainTime": 0,
+                "bms_emsStatus.dsgRemainTime": 420,
+            },
+        })
         dsg_data = ef.fetch_sync(force=True)
         self.assertEqual(dsg_data["state"], "discharging")
         self.assertEqual(dsg_data["remain_min"], 420)
 
-        # Charging must pick chg_remain_time even if dsg_remain_time is present
-        prom_chg = "\n".join([
-            'ecoflow_bms_ems_status_f32_lcd_show_soc{device="D2"} 50',
-            'ecoflow_pd_watts_in_sum{device="D2"} 300',
-            'ecoflow_pd_watts_out_sum{device="D2"} 50',
-            'ecoflow_bms_ems_status_chg_remain_time{device="D2"} 95',
-            'ecoflow_bms_ems_status_dsg_remain_time{device="D2"} 0',
-        ])
-        ef._session.get = lambda *a, **kw: _FakeResp(prom_chg)
+        # Charging must pick chgRemainTime even if dsgRemainTime is present
+        ef._session.get = lambda *a, **kw: _FakeResp({
+            "code": "0",
+            "message": "Success",
+            "data": {
+                "bms_emsStatus.f32LcdShowSoc": 50,
+                "pd.wattsInSum": 300,
+                "pd.wattsOutSum": 50,
+                "bms_emsStatus.chgRemainTime": 95,
+                "bms_emsStatus.dsgRemainTime": 0,
+            },
+        })
         chg_data = ef.fetch_sync(force=True)
         self.assertEqual(chg_data["state"], "charging")
         self.assertEqual(chg_data["remain_min"], 95)
 
-        # Negative pd_remain_time during discharge (EcoFlow protocol) must take priority over ems_dsg_remain_time
-        prom_neg_pd = "\n".join([
-            'ecoflow_bms_ems_status_f32_lcd_show_soc{device="D2"} 94',
-            'ecoflow_pd_watts_in_sum{device="D2"} 64',
-            'ecoflow_pd_watts_out_sum{device="D2"} 101',
-            'ecoflow_pd_remain_time{device="D2"} -583',
-            'ecoflow_bms_ems_status_chg_remain_time{device="D2"} 0',
-            'ecoflow_bms_ems_status_dsg_remain_time{device="D2"} 5880',
-        ])
-        ef._session.get = lambda *a, **kw: _FakeResp(prom_neg_pd)
+        # Negative pd.remainTime during discharge (EcoFlow protocol) must take priority over ems dsgRemainTime
+        ef._session.get = lambda *a, **kw: _FakeResp({
+            "code": "0",
+            "message": "Success",
+            "data": {
+                "bms_emsStatus.f32LcdShowSoc": 94,
+                "pd.wattsInSum": 64,
+                "pd.wattsOutSum": 101,
+                "pd.remainTime": -583,
+                "bms_emsStatus.chgRemainTime": 0,
+                "bms_emsStatus.dsgRemainTime": 5880,
+            },
+        })
         neg_pd_data = ef.fetch_sync(force=True)
         self.assertEqual(neg_pd_data["state"], "discharging")
         self.assertEqual(neg_pd_data["remain_min"], 583)
 
-        # Fallback to ecoflow_pd_remain_time when ems_*_remain_time is absent
-        prom_pd = "\n".join([
-            'ecoflow_pd_soc{device="D2"} 60',
-            'ecoflow_pd_watts_in_sum{device="D2"} 0',
-            'ecoflow_pd_watts_out_sum{device="D2"} 120',
-            'ecoflow_pd_remain_time{device="D2"} 310',
-        ])
-        ef._session.get = lambda *a, **kw: _FakeResp(prom_pd)
+        # Fallback to pd.remainTime when ems_*_remain_time is absent
+        ef._session.get = lambda *a, **kw: _FakeResp({
+            "code": "0",
+            "message": "Success",
+            "data": {
+                "pd.soc": 60,
+                "pd.wattsInSum": 0,
+                "pd.wattsOutSum": 120,
+                "pd.remainTime": 310,
+            },
+        })
         pd_data = ef.fetch_sync(force=True)
         self.assertEqual(pd_data["state"], "discharging")
         self.assertEqual(pd_data["remain_min"], 310)
+        ef.close()
+
+    def test_ecoflow_open_api_signing_discovery_and_env_config(self):
+        headers = sign_ecoflow_request(
+            "AK123",
+            "SK456",
+            params={"sn": "R331Z001"},
+            nonce="123456",
+            timestamp_ms="1700000000000",
+        )
+        expected_sign = hmac.new(
+            b"SK456",
+            b"sn=R331Z001&accessKey=AK123&nonce=123456&timestamp=1700000000000",
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertEqual(headers["sign"], expected_sign)
+        self.assertEqual(headers["accessKey"], "AK123")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, ".env"), "w", encoding="utf-8") as f:
+                f.write("ECOFLOW_ACCESS_KEY=env_ak\nECOFLOW_SECRET_KEY=env_sk\nECOFLOW_REGION=us\n")
+            cfg = build_ecoflow_config(None, base_dir=tmpdir)
+            self.assertIsNotNone(cfg)
+            self.assertEqual(cfg.access_key, "env_ak")
+            self.assertEqual(cfg.secret_key, "env_sk")
+            self.assertEqual(cfg.api_url, ECOFLOW_US_API_URL)
+
+            cfg_eu = build_ecoflow_config({"access_key": "k", "secret_key": "s", "region": "eu"}, base_dir=tmpdir)
+            self.assertEqual(cfg_eu.api_url, ECOFLOW_EU_API_URL)
+
+        # Auto-discover SN from /iot-open/sign/device/list when device_sn is empty
+        ef = EcoflowClient(EcoflowConfig(enabled=True, access_key="ak", secret_key="sk", device_sn=""))
+        called_urls = []
+
+        class _FakeResp:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self._payload
+
+        def _fake_get(url, params=None, headers=None, timeout=None):
+            called_urls.append((url, params))
+            if url.endswith("/iot-open/sign/device/list"):
+                return _FakeResp({"code": "0", "data": [{"sn": "AUTO_SN_1", "online": 1}]})
+            if url.endswith("/iot-open/sign/device/quota/all"):
+                return _FakeResp({
+                    "code": "0",
+                    "data": {
+                        "bms_emsStatus.f32LcdShowSoc": 82.5,
+                        "bms_bmsStatus.f32ShowSoc": 80.0,
+                        "bms_slave.f32ShowSoc": 85.0,
+                        "pd.wattsInSum": 0,
+                        "pd.wattsOutSum": 90,
+                        "bms_bmsStatus.temp": 25,
+                    },
+                })
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        ef._session.get = _fake_get
+        data = ef.fetch_sync(force=True)
+        self.assertEqual(data["soc"], 82.5)
+        self.assertEqual(data["main_soc"], 80.0)
+        self.assertEqual(data["extra_soc"], 85.0)
+        self.assertEqual(data["temp_c"], 25)
+        self.assertEqual(called_urls[0][0], f"{ECOFLOW_EU_API_URL}/iot-open/sign/device/list")
+        self.assertEqual(called_urls[1][1], {"sn": "AUTO_SN_1"})
+
+        # API error code != "0" raises EcoflowError
+        ef._session.get = lambda *a, **kw: _FakeResp({"code": "8513", "message": "signature error"})
+        with self.assertRaises(EcoflowError):
+            ef.fetch_sync(force=True)
         ef.close()
 
     def test_dtek_skips_malformed_recent_user_row(self):
