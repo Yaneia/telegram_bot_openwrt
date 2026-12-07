@@ -30,6 +30,19 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
 
+      - name: Generate frontend config from GitHub Actions variables
+        env:
+          RPC_RELAY_URL: ${{ vars.RPC_RELAY_URL }}
+        run: |
+          python3 -c '
+          import json, os
+          cfg = {
+              "rpcRelayUrl": (os.environ.get("RPC_RELAY_URL") or "").strip().rstrip("/"),
+          }
+          with open("webapp/config.js", "w", encoding="utf-8") as f:
+              f.write("window.__TMA_CONFIG__ = " + json.dumps(cfg) + ";\n")
+          '
+
       - name: Upload webapp static artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:

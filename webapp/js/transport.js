@@ -152,7 +152,9 @@ export async function executeRpcCommand(cmdPayload, options = {}) {
     const randBytes = new Uint8Array(16);
     crypto.getRandomValues(randBytes);
     const reqId = bytesToHex(randBytes);
-    const relayBase = (state.rpc.relay || "https://ntfy.sh").replace(/\/+$/, "");
+    const configuredRelay =
+      (window.__TMA_CONFIG__ && window.__TMA_CONFIG__.rpcRelayUrl) || "";
+    const relayBase = (state.rpc.relay || configuredRelay || "https://ntfy.sh").replace(/\/+$/, "");
     const resTopic = `owrt_r_${reqId}`;
 
     const fullReq = isV2Auth

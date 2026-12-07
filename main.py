@@ -25,7 +25,7 @@ from control_plane import ControlPlane
 from dtek_client import DtekClient, DtekConfig
 from ecoflow_client import EcoflowClient, build_ecoflow_config
 from openwrt_client import OpenWrtClient, RouterConfig, OpenWrtError
-from rpc_bridge import ServerlessRpcBridge, derive_rpc_credentials
+from rpc_bridge import DEFAULT_RELAY_BASE, ServerlessRpcBridge, derive_rpc_credentials
 from state_codec import encode_combined_snapshot_with_budget, verify_action_token
 from unifi_client import UniFiClient, UniFiConfig
 from webapp_server import WebAppServer
@@ -158,6 +158,7 @@ class BotRuntime:
     control_plane: ControlPlane
     webapp_server: WebAppServer
     rpc_verify_tls: Union[bool, str] = True
+    rpc_relay_url: str = DEFAULT_RELAY_BASE
     rpc_bridge: Optional[ServerlessRpcBridge] = None
     ats_notify: Optional[AtsNotifyStore] = None
     _seen_action_tokens: OrderedDict = field(default_factory=OrderedDict, repr=False)
@@ -197,6 +198,7 @@ class BotRuntime:
             self.bot_token,
             user_id=user_id,
             epoch=self.access_manager.get_user_epoch(user_id),
+            relay_base=self.rpc_relay_url,
         )
 
     async def run_blocking(self, func, *args, **kwargs):
@@ -413,6 +415,10 @@ def create_runtime(
     )
     rpc_bridge_enabled = bool(webapp_cfg.get("rpc_bridge", True))
     rpc_verify_tls = parse_verify_tls(webapp_cfg.get("rpc_verify_tls"), default=True)
+    rpc_relay_url = (
+        str(webapp_cfg.get("rpc_relay_url") or DEFAULT_RELAY_BASE).strip().rstrip("/")
+        or DEFAULT_RELAY_BASE
+    )
 
     def _rpc_creds_for_user(uid: int) -> Optional[Dict[str, Any]]:
         if not rpc_bridge_enabled or not access_manager.is_authorized(uid):
@@ -421,6 +427,7 @@ def create_runtime(
             bot_token,
             user_id=uid,
             epoch=access_manager.get_user_epoch(uid),
+            relay_base=rpc_relay_url,
         )
 
     router_clients: Dict[str, OpenWrtClient] = {
@@ -506,6 +513,7 @@ def create_runtime(
         control_plane=control_plane,
         webapp_server=webapp_server,
         rpc_verify_tls=rpc_verify_tls,
+        rpc_relay_url=rpc_relay_url,
     )
 
 
@@ -1530,6 +1538,7 @@ def build_bot_application(runtime: BotRuntime):
                 loop=asyncio.get_running_loop(),
                 handle_rpc_async=runtime.handle_rpc_request,
                 access_manager=runtime.access_manager,
+                relay_base=runtime.rpc_relay_url,
                 verify_tls=runtime.rpc_verify_tls,
             )
             runtime.rpc_bridge.start()

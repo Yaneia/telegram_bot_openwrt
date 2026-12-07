@@ -62,18 +62,25 @@ def derive_user_rpc_key(bot_token: str, user_id: int, epoch: int = 0) -> str:
     ).hexdigest()
 
 
-def derive_rpc_credentials(bot_token: str, user_id: int, epoch: int = 0) -> Dict[str, Any]:
+def derive_rpc_credentials(
+    bot_token: str,
+    user_id: int,
+    epoch: int = 0,
+    relay_base: str = DEFAULT_RELAY_BASE,
+) -> Dict[str, Any]:
     """
-    Derive RPC topic and per-user 256-bit encryption key from BOT_TOKEN + user_id + epoch.
+    Derive RPC topic, relay URL, and per-user 256-bit encryption key from BOT_TOKEN + user_id + epoch.
     Passed inside the user-specific #state snapshot to an authorized Mini App user.
     """
     uid = parse_int(user_id, min_val=1)
     if uid is None:
         raise ValueError("user_id must be a positive integer")
+    relay = (relay_base or DEFAULT_RELAY_BASE).strip().rstrip("/") or DEFAULT_RELAY_BASE
     creds: Dict[str, Any] = {
         "topic": derive_rpc_topic(bot_token),
         "uid": uid,
         "key": derive_user_rpc_key(bot_token, uid, epoch=epoch),
+        "relay": relay,
     }
     if HAS_AESGCM:
         creds["alg"] = "a256gcm"

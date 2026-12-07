@@ -701,10 +701,15 @@ class TestControlPlaneWebAppAndRuntime(unittest.IsolatedAsyncioTestCase):
                 "routers": {"r1": {"ip": "10.0.0.1", "password": "pw", "verify_tls": ca_path}},
                 "adguard": {"base_url": "https://10.0.0.1/ag", "verify_tls": ca_path},
                 "unifi": {"base_url": "https://10.0.0.1:11443", "api_key": "k", "verify_tls": ca_path},
+                "webapp": {"rpc_relay_url": "https://ntfy.example.com/"},
             },
         )
         try:
             self.assertIs(rt.rpc_verify_tls, True)
+            self.assertEqual(rt.rpc_relay_url, "https://ntfy.example.com")
+            creds = rt.get_user_rpc_creds(1001)
+            self.assertIsNotNone(creds)
+            self.assertEqual(creds["relay"], "https://ntfy.example.com")
             self.assertEqual(rt.router_clients["r1"].cfg.verify_tls, ca_path)
             self.assertEqual(rt.router_clients["r1"].session.verify, ca_path)
             self.assertEqual(rt.adguard.cfg.verify_tls, ca_path)

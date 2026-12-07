@@ -47,6 +47,13 @@ class TestRpcBridge(unittest.TestCase):
         self.assertEqual(len(c2["key"]), 64)
         self.assertNotEqual(c1["key"], c2["key"])
         self.assertNotEqual(c1["key"], c1_ep1["key"])
+        self.assertEqual(c1["relay"], "https://ntfy.sh")
+        c_custom = derive_rpc_credentials(
+            self.bot_token,
+            user_id=1001,
+            relay_base="https://ntfy.example.com/",
+        )
+        self.assertEqual(c_custom["relay"], "https://ntfy.example.com")
         with self.assertRaises(ValueError):
             derive_rpc_credentials(self.bot_token, user_id=0)
         with self.assertRaises(ValueError):
