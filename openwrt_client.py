@@ -171,14 +171,17 @@ class OpenWrtClient:
 
     def sys_exec(self, cmd: str) -> str:
         """Run a command via LuCI RPC sys.exec (requires luci-mod-rpc)."""
-        # result is usually {"code":0,"stdout":"...","stderr":""}
-        res = self._call("sys", "exec", [cmd]) or {}
+        # luci-mod-rpc returns either stdout string ("" for quiet/backgrounded commands)
+        # or a dict like {"code": 0, "stdout": "...", "stderr": "..."}.
+        res = self._call("sys", "exec", [cmd])
+        if res is None:
+            return ""
         if isinstance(res, dict):
             code = res.get("code", 1)
             if code != 0:
                 raise OpenWrtError(f"sys.exec non-zero exit {code} on {self.cfg.ip}: {res.get('stderr')}")
             return (res.get("stdout") or "").strip()
-        return str(res)
+        return str(res).strip()
 
     def get_guest_devices(self) -> List[str]:
         """Return normalized list of configured guest wireless UCI sections."""

@@ -890,6 +890,26 @@ class AtsRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dps.get("116"), 2315)
         self.assertEqual(dps.get("118"), 450)
 
+    def test_openwrt_sys_exec_handles_empty_string_stdout(self):
+        client = OpenWrtClient(
+            RouterConfig(
+                ip="10.0.0.1",
+                username="root",
+                password="secret",
+                guest_network_device="guest",
+            )
+        )
+        try:
+            client._call = lambda lib, method, params=None: ""
+            self.assertEqual(client.sys_exec("(/sbin/wifi reload) >/dev/null 2>&1 &"), "")
+            client._call = lambda lib, method, params=None: None
+            self.assertEqual(client.sys_exec("(/sbin/wifi reload) >/dev/null 2>&1 &"), "")
+            client._call = lambda lib, method, params=None: {"code": 1, "stderr": "fail"}
+            with self.assertRaises(OpenWrtError):
+                client.sys_exec("false")
+        finally:
+            client.close()
+
 
 if __name__ == "__main__":
     unittest.main()
