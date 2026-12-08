@@ -8,7 +8,7 @@ import {
   showToast,
   state,
 } from "./state.js";
-import { apiCall, executeRpcCommand, sendServerlessCommand } from "./transport.js";
+import { apiCall, dispatchAction, executeRpcCommand, sendServerlessCommand } from "./transport.js";
 
 export function renderHome() {
   renderAtsSection(state.ats);
@@ -102,6 +102,39 @@ export function renderAtsSection(ats) {
       .join("");
   } else {
     phasesGrid.hidden = true;
+  }
+
+  const evWrap = $("ats-ev-wrap");
+  const evChk = $("ats-ev-dtek-only-chk");
+  const evSub = $("ats-ev-sub");
+  if (evWrap && evChk && evSub) {
+    const ev = ats.ev;
+    if (!ev || !ev.configured) {
+      evWrap.hidden = true;
+    } else {
+      evWrap.hidden = false;
+      evChk.checked = Boolean(ev.dtek_only);
+      const stateParts = [];
+      if (ev.on === true) stateParts.push("Зарядка: Вкл");
+      else if (ev.on === false) stateParts.push("Зарядка: Выкл");
+      if (ev.dtek_only && ev.wait_sec && ev.wait_sec > 0) {
+        stateParts.push(`включится через ${formatUptime(ev.wait_sec)}`);
+      } else {
+        stateParts.push(ev.dtek_only ? "контроль вкл (запуск +5 мин)" : "контроль выкл");
+      }
+      evSub.textContent = stateParts.join(" • ");
+      evChk.onchange = async () => {
+        const wanted = evChk.checked;
+        evChk.disabled = true;
+        try {
+          await dispatchAction({ action: "ats_ev_dtek_only", enabled: wanted });
+        } catch (_) {
+          evChk.checked = !wanted;
+        } finally {
+          evChk.disabled = false;
+        }
+      };
+    }
   }
 }
 

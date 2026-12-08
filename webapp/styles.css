@@ -477,6 +477,43 @@ html, body {
   margin-top: 4px;
 }
 
+.ev-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(148, 163, 184, 0.08);
+  cursor: pointer;
+}
+
+.ev-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ev-toggle-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ev-toggle-sub {
+  font-size: 11px;
+  color: var(--muted-color);
+}
+
+.ev-checkbox {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent-color);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
 .metric-chip {
   background: rgba(148, 163, 184, 0.08);
   border-radius: var(--radius-sm);

@@ -416,6 +416,21 @@ class ControlPlane:
             except Exception as e:
                 return _err(500, f"❌ Ошибка опроса АВР: {e}")
 
+        if action == "ats_ev_dtek_only":
+            if self.ats is None or not self.ats.cfg.enabled or self.ats.cfg.ev_charger is None:
+                return _err(400, "⚠️ Зарядка авто не настроена.")
+            wanted = payload.get("enabled")
+            new_state = (not self.ats.is_ev_dtek_only()) if wanted is None else bool(wanted)
+            self.ats.set_ev_dtek_only(new_state)
+            if new_state:
+                await self.run_blocking(self.ats.reconcile_ev_charger_sync)
+            audit_log(user_id, role, source, "ats_ev_dtek_only", str(new_state), "ok")
+            return _ok(
+                "⚡ Зарядка авто: только от DTEK (вкл)."
+                if new_state
+                else "🔌 Зарядка авто: контроль DTEK отключён."
+            )
+
         if action in ("ats_notify_toggle", "ats_channel_add", "ats_channel_del"):
             if not is_admin:
                 return _err(403, "⛔ Только для администраторов.")

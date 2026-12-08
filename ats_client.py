@@ -410,6 +410,18 @@ class WitnessDeviceSpec:
 
 
 @dataclass
+class EvChargerSpec:
+    enabled: bool = True
+    ip: str = ""
+    local_key: str = ""
+    dev_id: Optional[str] = None
+    version: float = 3.5
+    switch_dp: str = "18"
+    dtek_only: bool = True
+    start_delay_sec: int = 300
+
+
+@dataclass
 class AtsConfig:
     enabled: bool = True
     ip: str = ""
@@ -424,6 +436,7 @@ class AtsConfig:
     notify_thread_id: Optional[int] = None
     state_file: str = ""  # persisted mode/since_ts (survives restarts); empty = in-memory only
     witnesses: List[WitnessDeviceSpec] = field(default_factory=list)
+    ev_charger: Optional[EvChargerSpec] = None
 
 
 def build_ats_config_from_settings_or_env(raw_cfg: Optional[Dict[str, Any]], base_dir: str) -> Optional[AtsConfig]:
@@ -451,7 +464,7 @@ def build_ats_config_from_settings_or_env(raw_cfg: Optional[Dict[str, Any]], bas
             log.warning("Не удалось прочитать %s: %s", env_path, exc)
 
     for k, v in os.environ.items():
-        if k.startswith("ATS_") or k.startswith("WITNESS_"):
+        if k.startswith("ATS_") or k.startswith("WITNESS_") or k.startswith("EV_CHARGER_"):
             env_map[k] = v
 
     cfg_dict = raw_cfg or {}
@@ -525,6 +538,37 @@ def build_ats_config_from_settings_or_env(raw_cfg: Optional[Dict[str, Any]], bas
                     WitnessDeviceSpec(label=tag.lower(), ip=w_ip, local_key=w_key, dev_id=w_id, version=w_ver)
                 )
 
+    ev_charger: Optional[EvChargerSpec] = None
+    ev_cfg = cfg_dict.get("ev_charger") if isinstance(cfg_dict.get("ev_charger"), dict) else {}
+    ev_enabled = ev_cfg.get("enabled", True) is not False
+    ev_ip = str(ev_cfg.get("ip") or env_map.get("EV_CHARGER_IP") or "").strip()
+    ev_key = str(ev_cfg.get("local_key") or ev_cfg.get("key") or env_map.get("EV_CHARGER_LOCAL_KEY") or "").strip()
+    if ev_enabled and ev_ip and ev_key:
+        ev_id = str(ev_cfg.get("device_id") or ev_cfg.get("id") or env_map.get("EV_CHARGER_DEVICE_ID") or "").strip() or None
+        try:
+            ev_ver = float(ev_cfg.get("version") or env_map.get("EV_CHARGER_VERSION") or 3.5)
+        except (TypeError, ValueError):
+            ev_ver = 3.5
+        ev_dp = str(ev_cfg.get("switch_dp") or env_map.get("EV_CHARGER_SWITCH_DP") or "18").strip() or "18"
+        raw_dtek_only = ev_cfg.get("dtek_only")
+        if raw_dtek_only is None and "EV_CHARGER_DTEK_ONLY" in env_map:
+            raw_dtek_only = env_map["EV_CHARGER_DTEK_ONLY"].strip().lower() not in ("0", "false", "no", "off")
+        ev_dtek_only = True if raw_dtek_only is None else bool(raw_dtek_only)
+        try:
+            ev_delay = max(0, int(ev_cfg.get("start_delay_sec") or env_map.get("EV_CHARGER_START_DELAY_SEC") or 300))
+        except (TypeError, ValueError):
+            ev_delay = 300
+        ev_charger = EvChargerSpec(
+            enabled=True,
+            ip=ev_ip,
+            local_key=ev_key,
+            dev_id=ev_id,
+            version=ev_ver,
+            switch_dp=ev_dp,
+            dtek_only=ev_dtek_only,
+            start_delay_sec=ev_delay,
+        )
+
     return AtsConfig(
         enabled=True,
         ip=ip,
@@ -539,6 +583,7 @@ def build_ats_config_from_settings_or_env(raw_cfg: Optional[Dict[str, Any]], bas
         notify_thread_id=notify_thread_id,
         state_file=os.path.join(base_dir, "ats_state.json"),
         witnesses=witnesses,
+        ev_charger=ev_charger,
     )
 
 
@@ -731,6 +776,43 @@ def _check_ats_and_witnesses(
     return result
 
 
+def _sync_ev_charger_device(spec: EvChargerSpec, target_on: Optional[bool] = None) -> Dict[str, Any]:
+    """Query EV charger state via Tuya local TCP and optionally switch DP `spec.switch_dp`."""
+    res: Dict[str, Any] = {"online": False, "on": None, "work_state": None, "error": None}
+    sess = TuyaLocalSession(
+        ip=spec.ip,
+        local_key=spec.local_key,
+        dev_id=spec.dev_id,
+        version=spec.version,
+        connect_timeout=1.5,
+        io_timeout=2.0,
+    )
+    try:
+        sess.connect()
+        dps = sess.query_fast(listen_seconds=0.5)
+        if sess.dev_id and not spec.dev_id:
+            spec.dev_id = sess.dev_id
+        dp_key = str(spec.switch_dp)
+        curr_on = dps.get(dp_key) if isinstance(dps.get(dp_key), bool) else None
+        if target_on is not None and curr_on is not target_on:
+            sess.set_dps({dp_key: bool(target_on)})
+            refreshed = sess.query_fast(listen_seconds=0.35)
+            dps.update(refreshed)
+            if isinstance(dps.get(dp_key), bool):
+                curr_on = dps[dp_key]
+            else:
+                curr_on = bool(target_on)
+        res["online"] = True
+        res["on"] = curr_on
+        if isinstance(dps.get("3"), str):
+            res["work_state"] = dps["3"]
+    except Exception as exc:
+        res["error"] = str(exc)
+    finally:
+        sess.close()
+    return res
+
+
 class AtsClient:
     """
     Потокобезопасный клиент контроля АВР (Source A / Source B) и 3 фазных автоматов для OpenWrt.
@@ -746,10 +828,14 @@ class AtsClient:
         self._state_since_ts: int = 0
         self._last_state_code: Optional[str] = None
         self._enforced_total: int = 0
+        self._ev_dtek_only: bool = bool(cfg.ev_charger.dtek_only) if cfg.ev_charger else True
         self._load_persisted_state()
         # Mode known before this process started (used by the monitor to keep durations across restarts)
         self._boot_code: Optional[str] = self._last_state_code
         self._boot_since_ts: int = self._state_since_ts
+        self._ev_source_a_since_mono: Optional[float] = None
+        self._ev_started_for_current_a: bool = self._boot_code == "SOURCE_A"
+        self._ev_last_status: Dict[str, Any] = {}
         self._bg_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._closed: bool = False
@@ -767,12 +853,14 @@ class AtsClient:
                 self._last_state_code = str(code)
                 self._state_since_ts = since
             self._enforced_total = int(data.get("enforced_total") or 0)
+            if "ev_dtek_only" in data and isinstance(data["ev_dtek_only"], bool):
+                self._ev_dtek_only = data["ev_dtek_only"]
         except Exception as exc:
             log.warning("Не удалось прочитать состояние АВР %s: %s", path, exc)
 
     def _save_persisted_state(self) -> None:
         path = self.cfg.state_file
-        if not path or not self._last_state_code:
+        if not path:
             return
         try:
             tmp = f"{path}.tmp"
@@ -782,12 +870,65 @@ class AtsClient:
                         "state_code": self._last_state_code,
                         "since_ts": self._state_since_ts,
                         "enforced_total": self._enforced_total,
+                        "ev_dtek_only": self._ev_dtek_only,
                     },
                     f,
                 )
             os.replace(tmp, path)
         except Exception as exc:
             log.warning("Не удалось сохранить состояние АВР %s: %s", path, exc)
+
+    def is_ev_dtek_only(self) -> bool:
+        return bool(self._ev_dtek_only)
+
+    def set_ev_dtek_only(self, enabled: bool) -> bool:
+        self._ev_dtek_only = bool(enabled)
+        if not self._ev_dtek_only:
+            self._ev_source_a_since_mono = None
+            self._ev_started_for_current_a = False
+        else:
+            # If currently on Source A, don't auto-start unexpectedly unless it was off -> on transition
+            if self._last_raw and self._last_raw.get("active_source") == "A":
+                self._ev_source_a_since_mono = time.monotonic()
+                self._ev_started_for_current_a = True
+        self._save_persisted_state()
+        return self._ev_dtek_only
+
+    def reconcile_ev_charger_sync(self, raw: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Enforce DTEK-only charging policy: turn OFF when not on Source A, turn ON 5 min after Source A."""
+        spec = self.cfg.ev_charger
+        if spec is None or not spec.enabled:
+            return {}
+        if raw is None:
+            raw = self._last_raw
+        if raw is None:
+            return dict(self._ev_last_status)
+
+        target_on: Optional[bool] = None
+        if self._ev_dtek_only:
+            is_dtek = raw.get("active_source") == "A"
+            if not is_dtek:
+                self._ev_source_a_since_mono = None
+                self._ev_started_for_current_a = False
+                target_on = False
+            else:
+                now_m = time.monotonic()
+                if self._ev_source_a_since_mono is None:
+                    self._ev_source_a_since_mono = now_m
+                if not self._ev_started_for_current_a:
+                    if (now_m - self._ev_source_a_since_mono) >= spec.start_delay_sec:
+                        target_on = True
+                        self._ev_started_for_current_a = True
+
+        status = _sync_ev_charger_device(spec, target_on=target_on)
+        if target_on is False and status.get("online"):
+            log.info("Зарядка авто (%s): выключена (нет DTEK)", spec.ip)
+        elif target_on is True and status.get("online"):
+            log.info("Зарядка авто (%s): включена (DTEK стабилен >= %dс)", spec.ip, spec.start_delay_sec)
+        elif status.get("error"):
+            log.debug("Зарядка авто (%s) недоступна: %s", spec.ip, status["error"])
+        self._ev_last_status = status
+        return dict(status)
 
     def close(self) -> None:
         """Shutdown internal witness thread pool idempotently."""
@@ -899,6 +1040,24 @@ class AtsClient:
         }
         if include_ip and ats_info.get("ip"):
             snap["ats_ip"] = ats_info.get("ip")
+        if self.cfg.ev_charger is not None and self.cfg.ev_charger.enabled:
+            wait_sec: Optional[int] = None
+            if (
+                self._ev_dtek_only
+                and raw.get("active_source") == "A"
+                and not self._ev_started_for_current_a
+                and self._ev_source_a_since_mono is not None
+            ):
+                rem = int(round(self.cfg.ev_charger.start_delay_sec - (time.monotonic() - self._ev_source_a_since_mono)))
+                if rem > 0:
+                    wait_sec = rem
+            snap["ev"] = {
+                "configured": True,
+                "dtek_only": bool(self._ev_dtek_only),
+                "online": bool(self._ev_last_status.get("online")),
+                "on": self._ev_last_status.get("on"),
+                "wait_sec": wait_sec,
+            }
         return snap
 
     def format_transition_message(self, raw: Dict[str, Any]) -> str:
@@ -1004,6 +1163,8 @@ class AtsClient:
         while self._stop_event is not None and not self._stop_event.is_set():
             try:
                 raw = await loop.run_in_executor(executor, lambda: self.poll_sync(force=True))
+                if self.cfg.ev_charger is not None and self.cfg.ev_charger.enabled:
+                    await loop.run_in_executor(executor, lambda: self.reconcile_ev_charger_sync(raw))
                 curr_code = raw.get("state_code")
                 now_ts = int(time.time())
 

@@ -268,7 +268,7 @@ class BotRuntime:
                 }
             msg = res.get("message", "")
 
-        home_actions = {"wifi_toggle", "adguard_toggle", "ats_check", "ecoflow_check"}
+        home_actions = {"wifi_toggle", "adguard_toggle", "ats_check", "ats_ev_dtek_only", "ecoflow_check"}
         snap_scope = (
             "home"
             if action in home_actions or (action == "refresh_state" and req_data.get("tab") == "home")

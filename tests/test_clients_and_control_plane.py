@@ -910,6 +910,76 @@ class AtsRefreshTests(unittest.IsolatedAsyncioTestCase):
         finally:
             client.close()
 
+    async def test_ev_charger_dtek_only_delay_and_toggle(self):
+        import ats_client as ac
+        from ats_client import EvChargerSpec
+
+        with tempfile.TemporaryDirectory() as d:
+            state_path = os.path.join(d, "ats_state.json")
+            wl = os.path.join(d, "wl.txt")
+            with open(wl, "w", encoding="utf-8") as f:
+                f.write("1001\n")
+
+            cfg = AtsConfig(
+                enabled=True,
+                ip="10.0.0.2",
+                local_key="1234567890abcdef",
+                state_file=state_path,
+                ev_charger=EvChargerSpec(
+                    enabled=True,
+                    ip="10.0.11.217",
+                    local_key="1234567890abcdef",
+                    switch_dp="18",
+                    dtek_only=True,
+                    start_delay_sec=300,
+                ),
+            )
+            ats = AtsClient(cfg)
+            calls = []
+            orig_sync = ac._sync_ev_charger_device
+            try:
+                def _fake_sync(_spec, target_on=None):
+                    calls.append(target_on)
+                    return {"online": True, "on": target_on if target_on is not None else False, "work_state": "charger_end", "error": None}
+
+                ac._sync_ev_charger_device = _fake_sync
+
+                # 1. Source B -> immediately enforce OFF (target_on=False)
+                ats.reconcile_ev_charger_sync({"active_source": "B"})
+                self.assertEqual(calls[-1], False)
+
+                # 2. Source A just appeared -> wait 5 minutes (target_on=None)
+                ats.reconcile_ev_charger_sync({"active_source": "A"})
+                self.assertIsNone(calls[-1])
+
+                # 3. After 300s on Source A -> turn ON once (target_on=True), then None
+                ats._ev_source_a_since_mono = time.monotonic() - 301.0
+                ats.reconcile_ev_charger_sync({"active_source": "A"})
+                self.assertEqual(calls[-1], True)
+                ats.reconcile_ev_charger_sync({"active_source": "A"})
+                self.assertIsNone(calls[-1])
+
+                # 4. ControlPlane toggle ats_ev_dtek_only -> False persists and skips enforcement
+                access = AccessManager(wl, admin_user_ids={1001})
+                executor = ThreadPoolExecutor(max_workers=2)
+                try:
+                    cp = ControlPlane(access=access, router_clients={}, executor=executor, ats=ats)
+                    res = await cp.execute_command(1001, {"action": "ats_ev_dtek_only", "enabled": False}, source="rpc")
+                    self.assertTrue(res["ok"])
+                    self.assertFalse(ats.is_ev_dtek_only())
+                    ats.reconcile_ev_charger_sync({"active_source": "B"})
+                    self.assertIsNone(calls[-1])
+                finally:
+                    executor.shutdown(wait=True)
+
+                # 5. Reloaded client preserves ev_dtek_only=False from state_file
+                ats2 = AtsClient(cfg)
+                self.assertFalse(ats2.is_ev_dtek_only())
+                ats2.close()
+            finally:
+                ac._sync_ev_charger_device = orig_sync
+                ats.close()
+
 
 if __name__ == "__main__":
     unittest.main()

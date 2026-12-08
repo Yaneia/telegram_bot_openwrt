@@ -185,6 +185,10 @@ def encode_combined_snapshot_with_budget(
                 {k: v for k, v in ph.items() if k != "ip"}
                 for ph in a_copy["phases"]
             ]
+        if isinstance(a_copy.get("ev"), dict):
+            a_copy["ev"] = {
+                k: v for k, v in a_copy["ev"].items() if k in ("configured", "dtek_only", "on")
+            }
         snap_copy["ats"] = a_copy
     if isinstance(snap_copy.get("ecoflow"), dict):
         snap_copy["ecoflow"] = {k: v for k, v in snap_copy["ecoflow"].items() if k != "checked_ts"}

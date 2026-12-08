@@ -426,7 +426,7 @@ class WebAppServer:
             res = {"ok": True, "status_code": 200, "message": ""}
             if action and action != "get_state":
                 res = await self.control_plane.execute_command(user.user_id, body, source="http_rpc")
-            home_actions = {"wifi_toggle", "adguard_toggle", "ats_check", "ecoflow_check"}
+            home_actions = {"wifi_toggle", "adguard_toggle", "ats_check", "ats_ev_dtek_only", "ecoflow_check"}
             snap_scope = (
                 "home"
                 if action in home_actions or (action == "refresh_state" and body.get("tab") == "home")
