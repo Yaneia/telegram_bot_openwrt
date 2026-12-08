@@ -10,6 +10,17 @@ import {
 } from "./state.js";
 import { apiCall, executeRpcCommand, sendServerlessCommand } from "./transport.js";
 
+function formatCheckedTime(ts) {
+  if (!ts) return "";
+  const d = new Date(Number(ts) * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("ru-RU", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 export function renderHome() {
   renderAtsSection(state.ats);
   renderEcoflowSection(state.ecoflow);
@@ -43,22 +54,24 @@ export function renderAtsSection(ats) {
   const nowSec = Math.floor(Date.now() / 1000);
   const durSec = ats.since_ts ? Math.max(0, nowSec - Number(ats.since_ts)) : 0;
   const durStr = durSec >= 60 ? ` • ${formatUptime(durSec)}` : "";
+  const checkedTime = formatCheckedTime(ats.checked_ts);
+  const checkedStr = checkedTime ? ` • ${checkedTime}` : "";
 
   if (ats.source === "A") {
     badge.className = "status-badge status-on";
     badge.textContent = "🟢 Source A (DTEK)";
-    sub.textContent = `Ввод DTEK активен${durStr}`;
+    sub.textContent = `Ввод DTEK активен${durStr}${checkedStr}`;
   } else if (ats.source === "B") {
     badge.className = "status-badge status-warn";
     badge.textContent = "🟡 Source B (УК)";
     sub.textContent =
-      ats.state_code === "SOURCE_B_FORCED"
+      (ats.state_code === "SOURCE_B_FORCED"
         ? `Принудительно УК (DTEK есть)${durStr}`
-        : `Нет DTEK, питание от УК${durStr}`;
+        : `Нет DTEK, питание от УК${durStr}`) + checkedStr;
   } else {
     badge.className = "status-badge status-err";
     badge.textContent = "🔴 Офлайн";
-    sub.textContent = `DTEK и УК недоступны${durStr}`;
+    sub.textContent = `DTEK и УК недоступны${durStr}${checkedStr}`;
   }
 
   const phases = Array.isArray(ats.phases) ? ats.phases : [];
@@ -193,7 +206,9 @@ export function renderEcoflowSection(ef) {
         ? "🔋 Питает нагрузку"
         : "⏸️ Ожидание";
   const tempPart = ef.temp_c !== null && ef.temp_c !== undefined ? ` • ${ef.temp_c}°C` : "";
-  sub.textContent = `${stText}${tempPart}`;
+  const checkedTime = formatCheckedTime(ef.checked_ts);
+  const checkedPart = checkedTime ? ` • ${checkedTime}` : "";
+  sub.textContent = `${stText}${tempPart}${checkedPart}`;
 
   statsGrid.hidden = false;
   $("ecoflow-in-w").textContent =

@@ -179,7 +179,7 @@ def encode_combined_snapshot_with_budget(
             ],
         }
     if isinstance(snap_copy.get("ats"), dict) and snap_copy["ats"].get("ok"):
-        a_copy = {k: v for k, v in snap_copy["ats"].items() if k != "ats_ip"}
+        a_copy = {k: v for k, v in snap_copy["ats"].items() if k not in ("ats_ip", "checked_ts")}
         if isinstance(a_copy.get("phases"), list):
             a_copy["phases"] = [
                 {k: v for k, v in ph.items() if k != "ip"}

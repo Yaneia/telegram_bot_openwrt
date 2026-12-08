@@ -894,6 +894,7 @@ class AtsClient:
             "source": raw.get("active_source"),
             "state_code": raw.get("state_code"),
             "since_ts": int(raw.get("state_since_ts") or int(time.time())),
+            "checked_ts": int(raw.get("checked_ts") or int(time.time())),
             "total_w": (raw.get("totals") or {}).get("total_power_W"),
             "phases": phases,
         }
