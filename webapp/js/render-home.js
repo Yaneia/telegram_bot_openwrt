@@ -255,8 +255,7 @@ export function renderWifiSection(wifi) {
   const badge = $("wifi-global-badge");
   const sub = $("wifi-summary-subtitle");
   const ssidsBox = $("wifi-ssids-box");
-  const platformsWrap = $("home-guest-platforms-wrap");
-  const platformsList = $("home-guest-platforms-list");
+  const toggleBtn = $("btn-wifi-toggle");
 
   const routers = wifi.routers || [];
   const okRouters = routers.filter((r) => r.ok);
@@ -306,79 +305,33 @@ export function renderWifiSection(wifi) {
     ssidsBox.hidden = true;
   }
 
-  if (platformsWrap && platformsList) {
-    const itemsHtml = [];
-
-    if (routers.length > 0) {
-      const owrtSsids = (wifi.ssids || []).join(", ") || "guest";
-      const nextAct = owrtOn ? "off" : "on";
-      itemsHtml.push(`
-        <div class="list-item">
-          <div class="list-item-row">
-            <div>
-              <div class="item-title">
-                📡 Роутер OpenWrt
-                <span class="status-badge ${owrtOn ? "status-on" : "status-off"}">
-                  ${owrtOn ? "Вкл" : "Выкл"}
-                </span>
-              </div>
-              <div class="item-meta">Гостевая сеть: ${escapeHtml(owrtSsids)}</div>
-            </div>
-            <button class="btn btn-sm ${owrtOn ? "btn-secondary" : "btn-success"}"
-              data-platform-wifi="openwrt" data-action="${nextAct}">
-              ${owrtOn ? "Выключить" : "Включить"}
-            </button>
-          </div>
-        </div>
-      `);
-    }
-
-    if (hasUnifiGuest) {
-      const uNames = guestWlans.map((w) => w.name).join(", ");
-      const nextAct = unifiOn ? "off" : "on";
-      itemsHtml.push(`
-        <div class="list-item">
-          <div class="list-item-row">
-            <div>
-              <div class="item-title">
-                🛜 Точки UniFi
-                <span class="status-badge ${unifiOn ? "status-on" : "status-off"}">
-                  ${unifiOn ? "Вкл" : "Выкл"}
-                </span>
-              </div>
-              <div class="item-meta">Гостевая сеть: ${escapeHtml(uNames)}</div>
-            </div>
-            <button class="btn btn-sm ${unifiOn ? "btn-secondary" : "btn-success"}"
-              data-platform-wifi="unifi" data-action="${nextAct}">
-              ${unifiOn ? "Выключить" : "Включить"}
-            </button>
-          </div>
-        </div>
-      `);
-    }
-
-    if (itemsHtml.length > 0) {
-      platformsWrap.hidden = false;
-      platformsList.innerHTML = itemsHtml.join("");
-      platformsList.querySelectorAll("[data-platform-wifi]").forEach((btn) => {
-        btn.onclick = () =>
-          handleWifiToggle(btn.dataset.action, btn.dataset.platformWifi, btn);
-      });
-    } else {
-      platformsWrap.hidden = true;
-    }
+  if (toggleBtn) {
+    const nextAction = anyOn ? "off" : "on";
+    toggleBtn.dataset.action = nextAction;
+    toggleBtn.className = `btn btn-block ${anyOn ? "btn-secondary" : "btn-success"}`;
+    toggleBtn.textContent = anyOn
+      ? "🌙 Выключить гостевой Wi-Fi"
+      : "⚡ Включить гостевой Wi-Fi";
   }
 }
 
 export async function handleWifiToggle(action, router = "all", btnEl = null) {
+  const toggleBtn = btnEl || $("btn-wifi-toggle");
   if (state.serverless) {
+    if (state.rpc && state.rpc.topic && state.rpc.key) {
+      if (toggleBtn) toggleBtn.disabled = true;
+      try {
+        await executeRpcCommand({ action: "wifi_toggle", mode: action, router });
+      } finally {
+        if (toggleBtn) toggleBtn.disabled = false;
+      }
+      return;
+    }
     sendServerlessCommand({ action: "wifi_toggle", mode: action, router });
     return;
   }
   haptic("medium");
-  if (btnEl) btnEl.disabled = true;
-  $("btn-wifi-all-on").disabled = true;
-  $("btn-wifi-all-off").disabled = true;
+  if (toggleBtn) toggleBtn.disabled = true;
   try {
     const res = await apiCall("/api/wifi/toggle", {
       method: "POST",
@@ -396,9 +349,7 @@ export async function handleWifiToggle(action, router = "all", btnEl = null) {
     haptic("error");
     showToast(err.message);
   } finally {
-    if (btnEl) btnEl.disabled = false;
-    $("btn-wifi-all-on").disabled = false;
-    $("btn-wifi-all-off").disabled = false;
+    if (toggleBtn) toggleBtn.disabled = false;
   }
 }
 

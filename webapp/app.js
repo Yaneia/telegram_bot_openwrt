@@ -252,8 +252,13 @@ function bindStaticEvents() {
     efCheckBtn.onclick = () => handleEcoflowCheck();
   }
 
-  $("btn-wifi-all-on").onclick = () => handleWifiToggle("on", "all");
-  $("btn-wifi-all-off").onclick = () => handleWifiToggle("off", "all");
+  const wifiToggleBtn = $("btn-wifi-toggle");
+  if (wifiToggleBtn) {
+    wifiToggleBtn.onclick = () => {
+      const mode = wifiToggleBtn.dataset.action || "on";
+      handleWifiToggle(mode, "all", wifiToggleBtn);
+    };
+  }
 
   $("btn-ag-on").onclick = () => handleAdguardToggle(true);
   $("btn-adguard-resume-banner").onclick = () => handleAdguardToggle(true);
