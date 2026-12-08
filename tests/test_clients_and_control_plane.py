@@ -824,5 +824,72 @@ class FileLoggingTests(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(d, "log")))
 
 
+class AtsRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ats_check_forces_poll_for_non_admin_user(self):
+        with tempfile.TemporaryDirectory() as d:
+            wl = os.path.join(d, "wl.txt")
+            with open(wl, "w", encoding="utf-8") as f:
+                f.write("2002\n")
+            access = AccessManager(wl, admin_user_ids={1001})
+            calls = []
+
+            class _SpyAts:
+                cfg = AtsConfig(enabled=True, ip="10.0.0.2", local_key="1234567890abcdef")
+
+                def poll_sync(self, force=False, **_kwargs):
+                    calls.append(force)
+                    return {"active_source": "A", "totals": {"total_power_W": 321}}
+
+            executor = ThreadPoolExecutor(max_workers=2)
+            try:
+                cp = ControlPlane(
+                    access=access,
+                    router_clients={},
+                    executor=executor,
+                    ats=_SpyAts(),
+                )
+                res = await cp.execute_command(2002, {"action": "ats_check"}, source="rpc")
+                self.assertTrue(res["ok"])
+                self.assertEqual(calls, [True])
+                self.assertIn("321 Вт", res["message"])
+            finally:
+                executor.shutdown(wait=True)
+
+    def test_tuya_query_fast_captures_delayed_updatedps_response(self):
+        from ats_client import CMD_DP_QUERY_NEW, CMD_UPDATEDPS, TuyaLocalSession
+
+        sess = TuyaLocalSession(ip="127.0.0.1", local_key="1234567890abcdef", version=3.5)
+        sent_cmds = []
+        stage = {"cmd": None, "updatedps_at": 0.0, "sent_initial": False, "sent_fresh": False}
+
+        def _fake_send(cmd, obj=None):
+            sent_cmds.append(cmd)
+            stage["cmd"] = cmd
+            if cmd == CMD_UPDATEDPS:
+                stage["updatedps_at"] = time.monotonic()
+
+        def _fake_recv(wait_timeout=None):
+            if stage["cmd"] == CMD_DP_QUERY_NEW and not stage["sent_initial"]:
+                stage["sent_initial"] = True
+                return (CMD_DP_QUERY_NEW, 0, json.dumps({"dps": {"116": 2200, "118": 100}}).encode())
+            if stage["cmd"] == CMD_UPDATEDPS and not stage["sent_fresh"]:
+                elapsed = time.monotonic() - stage["updatedps_at"]
+                if elapsed < 0.42:
+                    time.sleep(min(wait_timeout or 0.1, 0.42 - elapsed))
+                    return None
+                stage["sent_fresh"] = True
+                return (8, 0, json.dumps({"dps": {"116": 2315, "118": 450}}).encode())
+            time.sleep(min(wait_timeout or 0.05, 0.05))
+            return None
+
+        sess.send_json = _fake_send
+        sess._recv_frame = _fake_recv
+
+        dps = sess.query_fast(refresh_dp_ids=[116, 118], listen_seconds=0.45)
+        self.assertEqual(sent_cmds, [CMD_DP_QUERY_NEW, CMD_UPDATEDPS])
+        self.assertEqual(dps.get("116"), 2315)
+        self.assertEqual(dps.get("118"), 450)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -464,8 +464,11 @@ class WebAppServer:
             res = await self.control_plane.execute_command(
                 user.user_id, {"action": "ats_check"}, source="http"
             )
-            if not res["ok"] and res["status_code"] == 400:
-                return self._json_response(400, {"ok": False, "error": res["message"]})
+            if not res["ok"]:
+                return self._json_response(
+                    int(res.get("status_code") or 500),
+                    {"ok": False, "error": res.get("error") or res["message"]},
+                )
             ats_data = await self.control_plane.fetch_ats_status(force=False, include_ip=user.is_admin)
             return self._json_response(200, {"ok": ats_data.get("ok", False), "ats": ats_data, "message": res["message"]})
 
@@ -473,8 +476,11 @@ class WebAppServer:
             res = await self.control_plane.execute_command(
                 user.user_id, {"action": "ecoflow_check"}, source="http"
             )
-            if not res["ok"] and res["status_code"] == 400:
-                return self._json_response(400, {"ok": False, "error": res["message"]})
+            if not res["ok"]:
+                return self._json_response(
+                    int(res.get("status_code") or 500),
+                    {"ok": False, "error": res.get("error") or res["message"]},
+                )
             ef_data = await self.control_plane.fetch_ecoflow_status(force=False)
             return self._json_response(200, {"ok": ef_data.get("ok", False), "ecoflow": ef_data, "message": res["message"]})
 

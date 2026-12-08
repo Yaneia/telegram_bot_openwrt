@@ -303,8 +303,14 @@ class TuyaLocalSession:
         raw = json.dumps(obj, separators=(",", ":")).encode("utf-8") if obj is not None else b"{}"
         self.sock.sendall(self._pack_packet(cmd, raw))
 
-    def _drain_messages(self, merged_dps: Dict[str, Any], duration: float) -> None:
+    def _drain_messages(
+        self,
+        merged_dps: Dict[str, Any],
+        duration: float,
+        stop_after_dps_idle: Optional[float] = None,
+    ) -> bool:
         end = time.monotonic() + duration
+        got_dps = False
         while time.monotonic() < end:
             rem = max(0.05, end - time.monotonic())
             frame = self._recv_frame(wait_timeout=min(0.25, rem))
@@ -320,10 +326,14 @@ class TuyaLocalSession:
             if isinstance(dps, dict):
                 for k, v in dps.items():
                     merged_dps[str(k)] = v
+                got_dps = True
+                if stop_after_dps_idle is not None:
+                    end = min(end, time.monotonic() + stop_after_dps_idle)
             if not self.dev_id:
                 found_id = parsed.get("devId") or parsed.get("gwId") or (parsed.get("data") or {}).get("devId")
                 if isinstance(found_id, str):
                     self.dev_id = found_id
+        return got_dps
 
     def set_dps(self, dps_updates: Dict[str, Any]) -> Dict[str, Any]:
         now_ts = int(time.time())
@@ -347,12 +357,20 @@ class TuyaLocalSession:
                 CMD_DP_QUERY,
                 {"gwId": self.dev_id, "devId": self.dev_id, "uid": self.dev_id, "t": str(int(time.time()))},
             )
-        self._drain_messages(merged_dps, duration=listen_seconds)
+        self._drain_messages(
+            merged_dps,
+            duration=min(listen_seconds, 0.35) if refresh_dp_ids else listen_seconds,
+            stop_after_dps_idle=0.12 if refresh_dp_ids else None,
+        )
 
         if refresh_dp_ids:
             try:
                 self.send_json(CMD_UPDATEDPS, {"dpId": refresh_dp_ids})
-                self._drain_messages(merged_dps, duration=0.35)
+                self._drain_messages(
+                    merged_dps,
+                    duration=max(0.75, listen_seconds),
+                    stop_after_dps_idle=0.2,
+                )
             except Exception:
                 pass
         return merged_dps

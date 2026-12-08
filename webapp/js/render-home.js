@@ -8,7 +8,7 @@ import {
   showToast,
   state,
 } from "./state.js";
-import { apiCall, sendServerlessCommand } from "./transport.js";
+import { apiCall, executeRpcCommand, sendServerlessCommand } from "./transport.js";
 
 export function renderHome() {
   renderAtsSection(state.ats);
@@ -106,11 +106,20 @@ export function renderAtsSection(ats) {
 }
 
 export async function handleAtsCheck() {
+  const btn = $("btn-ats-check");
   if (state.serverless) {
+    if (state.rpc && state.rpc.topic && state.rpc.key) {
+      if (btn) btn.disabled = true;
+      try {
+        await executeRpcCommand({ action: "ats_check" });
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
     sendServerlessCommand({ action: "ats_check" });
     return;
   }
-  const btn = $("btn-ats-check");
   if (btn) btn.disabled = true;
   haptic("light");
   try {
@@ -209,11 +218,20 @@ export function renderEcoflowSection(ef) {
 }
 
 export async function handleEcoflowCheck() {
+  const btn = $("btn-ecoflow-check");
   if (state.serverless) {
+    if (state.rpc && state.rpc.topic && state.rpc.key) {
+      if (btn) btn.disabled = true;
+      try {
+        await executeRpcCommand({ action: "ecoflow_check" });
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
     sendServerlessCommand({ action: "ecoflow_check" });
     return;
   }
-  const btn = $("btn-ecoflow-check");
   if (btn) btn.disabled = true;
   haptic("light");
   try {

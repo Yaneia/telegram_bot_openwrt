@@ -403,7 +403,7 @@ class ControlPlane:
             if self.ats is None or not self.ats.cfg.enabled:
                 return _err(400, "⚠️ АВР не настроен.")
             try:
-                raw = await self.run_blocking(self.ats.poll_sync, force=is_admin)
+                raw = await self.run_blocking(self.ats.poll_sync, force=True)
                 src = raw.get("active_source")
                 total_w = (raw.get("totals") or {}).get("total_power_W")
                 w_part = f" • {total_w} Вт" if total_w is not None else ""
