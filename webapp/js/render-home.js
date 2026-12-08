@@ -115,8 +115,18 @@ export function renderAtsSection(ats) {
       evWrap.hidden = false;
       evChk.checked = Boolean(ev.dtek_only);
       const stateParts = [];
-      if (ev.on === true) stateParts.push("Зарядка: Вкл");
-      else if (ev.on === false) stateParts.push("Зарядка: Выкл");
+      const isCharging = ev.on === true || ev.work_state === "charger_charging";
+      if (isCharging) {
+        stateParts.push("Зарядка: Вкл");
+        if (ev.power_kw !== null && ev.power_kw !== undefined) {
+          stateParts.push(`${ev.power_kw} кВт`);
+        }
+        if (ev.current_a !== null && ev.current_a !== undefined) {
+          stateParts.push(`${ev.current_a} А`);
+        }
+      } else if (ev.on === false) {
+        stateParts.push("Зарядка: Выкл");
+      }
       if (ev.dtek_only && ev.wait_sec && ev.wait_sec > 0) {
         stateParts.push(`включится через ${formatUptime(ev.wait_sec)}`);
       } else {

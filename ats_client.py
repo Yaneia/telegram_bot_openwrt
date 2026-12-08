@@ -776,9 +776,26 @@ def _check_ats_and_witnesses(
     return result
 
 
+def _parse_ev_power_kw(raw_val: Any) -> Optional[float]:
+    if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool):
+        return None
+    if raw_val <= 0:
+        return 0.0
+    if raw_val >= 500:
+        return round(float(raw_val) / 1000.0, 2)
+    return round(float(raw_val) / 10.0, 2)
+
+
 def _sync_ev_charger_device(spec: EvChargerSpec, target_on: Optional[bool] = None) -> Dict[str, Any]:
     """Query EV charger state via Tuya local TCP and optionally switch DP `spec.switch_dp`."""
-    res: Dict[str, Any] = {"online": False, "on": None, "work_state": None, "error": None}
+    res: Dict[str, Any] = {
+        "online": False,
+        "on": None,
+        "work_state": None,
+        "power_kw": None,
+        "current_a": None,
+        "error": None,
+    }
     sess = TuyaLocalSession(
         ip=spec.ip,
         local_key=spec.local_key,
@@ -806,6 +823,9 @@ def _sync_ev_charger_device(spec: EvChargerSpec, target_on: Optional[bool] = Non
         res["on"] = curr_on
         if isinstance(dps.get("3"), str):
             res["work_state"] = dps["3"]
+        res["power_kw"] = _parse_ev_power_kw(dps.get("9"))
+        if isinstance(dps.get("4"), (int, float)) and not isinstance(dps.get("4"), bool):
+            res["current_a"] = round(float(dps["4"]), 1)
     except Exception as exc:
         res["error"] = str(exc)
     finally:
@@ -1051,13 +1071,24 @@ class AtsClient:
                 rem = int(round(self.cfg.ev_charger.start_delay_sec - (time.monotonic() - self._ev_source_a_since_mono)))
                 if rem > 0:
                     wait_sec = rem
-            snap["ev"] = {
+            ev_snap: Dict[str, Any] = {
                 "configured": True,
                 "dtek_only": bool(self._ev_dtek_only),
                 "online": bool(self._ev_last_status.get("online")),
                 "on": self._ev_last_status.get("on"),
+                "work_state": self._ev_last_status.get("work_state"),
                 "wait_sec": wait_sec,
             }
+            is_charging = (
+                self._ev_last_status.get("on") is True
+                or self._ev_last_status.get("work_state") == "charger_charging"
+            )
+            if is_charging:
+                if self._ev_last_status.get("power_kw") is not None:
+                    ev_snap["power_kw"] = self._ev_last_status["power_kw"]
+                if self._ev_last_status.get("current_a") is not None:
+                    ev_snap["current_a"] = self._ev_last_status["current_a"]
+            snap["ev"] = ev_snap
         return snap
 
     def format_transition_message(self, raw: Dict[str, Any]) -> str:
