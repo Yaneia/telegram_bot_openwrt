@@ -969,12 +969,27 @@ class AtsRefreshTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(ats.is_ev_dtek_only())
                     ats.reconcile_ev_charger_sync({"active_source": "B"})
                     self.assertIsNone(calls[-1])
+
+                    # 4b. Night-only tariff (23:00-07:00) enforcement
+                    import datetime as dt
+                    res_n = await cp.execute_command(1001, {"action": "ats_ev_night_only", "enabled": True}, source="rpc")
+                    self.assertTrue(res_n["ok"])
+                    self.assertTrue(ats.is_ev_night_only())
+                    day_dt = dt.datetime(2026, 12, 9, 14, 0, 0)
+                    night_dt = dt.datetime(2026, 12, 9, 23, 30, 0)
+                    ats.reconcile_ev_charger_sync({"active_source": "A"}, now_dt=day_dt)
+                    self.assertEqual(calls[-1], False)
+                    ats.reconcile_ev_charger_sync({"active_source": "A"}, now_dt=night_dt)
+                    self.assertEqual(calls[-1], True)
+                    ats.reconcile_ev_charger_sync({"active_source": "A"}, now_dt=night_dt)
+                    self.assertIsNone(calls[-1])
                 finally:
                     executor.shutdown(wait=True)
 
-                # 5. Reloaded client preserves ev_dtek_only=False from state_file
+                # 5. Reloaded client preserves ev_dtek_only=False and ev_night_only=True from state_file
                 ats2 = AtsClient(cfg)
                 self.assertFalse(ats2.is_ev_dtek_only())
+                self.assertTrue(ats2.is_ev_night_only())
                 ats2.close()
             finally:
                 ac._sync_ev_charger_device = orig_sync

@@ -93,6 +93,7 @@ ats:
     version: 3.5
     switch_dp: "18"                           # Boolean DP to start/stop charging
     dtek_only: true                           # Default state of "control only on DTEK"
+    night_only: false                         # Default state of "night tariff only (23:00-07:00)"
     start_delay_sec: 300                      # Turn on 5 min after DTEK (Source A) appears
 
 # Optional: EcoFlow Delta2 (+ Extra Battery) via EcoFlow Developer Open API

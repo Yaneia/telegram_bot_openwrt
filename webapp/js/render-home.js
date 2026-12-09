@@ -107,10 +107,14 @@ export function renderAtsSection(ats) {
   const evWrap = $("ats-ev-wrap");
   const evChk = $("ats-ev-dtek-only-chk");
   const evSub = $("ats-ev-sub");
+  const evNightWrap = $("ats-ev-night-wrap");
+  const evNightChk = $("ats-ev-night-only-chk");
+  const evNightSub = $("ats-ev-night-sub");
   if (evWrap && evChk && evSub) {
     const ev = ats.ev;
     if (!ev || !ev.configured) {
       evWrap.hidden = true;
+      if (evNightWrap) evNightWrap.hidden = true;
     } else {
       evWrap.hidden = false;
       evChk.checked = Boolean(ev.dtek_only);
@@ -118,11 +122,11 @@ export function renderAtsSection(ats) {
       const isCharging = ev.on === true || ev.work_state === "charger_charging";
       if (isCharging) {
         stateParts.push("Зарядка: Вкл");
-        if (ev.power_kw !== null && ev.power_kw !== undefined) {
+        if (ev.power_kw !== null && ev.power_kw !== undefined && ev.power_kw > 0) {
           stateParts.push(`${ev.power_kw} кВт`);
         }
         if (ev.current_a !== null && ev.current_a !== undefined) {
-          stateParts.push(`${ev.current_a} А`);
+          stateParts.push(`лимит ${ev.current_a} А`);
         }
       } else if (ev.on === false) {
         stateParts.push("Зарядка: Выкл");
@@ -144,6 +148,25 @@ export function renderAtsSection(ats) {
           evChk.disabled = false;
         }
       };
+
+      if (evNightWrap && evNightChk && evNightSub) {
+        evNightWrap.hidden = false;
+        evNightChk.checked = Boolean(ev.night_only);
+        evNightSub.textContent = ev.night_only
+          ? "23:00 – 07:00 • контроль вкл"
+          : "23:00 – 07:00 • контроль выкл";
+        evNightChk.onchange = async () => {
+          const wanted = evNightChk.checked;
+          evNightChk.disabled = true;
+          try {
+            await dispatchAction({ action: "ats_ev_night_only", enabled: wanted });
+          } catch (_) {
+            evNightChk.checked = !wanted;
+          } finally {
+            evNightChk.disabled = false;
+          }
+        };
+      }
     }
   }
 }

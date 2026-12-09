@@ -418,6 +418,7 @@ class EvChargerSpec:
     version: float = 3.5
     switch_dp: str = "18"
     dtek_only: bool = True
+    night_only: bool = False
     start_delay_sec: int = 300
 
 
@@ -554,6 +555,10 @@ def build_ats_config_from_settings_or_env(raw_cfg: Optional[Dict[str, Any]], bas
         if raw_dtek_only is None and "EV_CHARGER_DTEK_ONLY" in env_map:
             raw_dtek_only = env_map["EV_CHARGER_DTEK_ONLY"].strip().lower() not in ("0", "false", "no", "off")
         ev_dtek_only = True if raw_dtek_only is None else bool(raw_dtek_only)
+        raw_night_only = ev_cfg.get("night_only")
+        if raw_night_only is None and "EV_CHARGER_NIGHT_ONLY" in env_map:
+            raw_night_only = env_map["EV_CHARGER_NIGHT_ONLY"].strip().lower() not in ("0", "false", "no", "off")
+        ev_night_only = False if raw_night_only is None else bool(raw_night_only)
         try:
             ev_delay = max(0, int(ev_cfg.get("start_delay_sec") or env_map.get("EV_CHARGER_START_DELAY_SEC") or 300))
         except (TypeError, ValueError):
@@ -566,6 +571,7 @@ def build_ats_config_from_settings_or_env(raw_cfg: Optional[Dict[str, Any]], bas
             version=ev_ver,
             switch_dp=ev_dp,
             dtek_only=ev_dtek_only,
+            night_only=ev_night_only,
             start_delay_sec=ev_delay,
         )
 
@@ -849,12 +855,13 @@ class AtsClient:
         self._last_state_code: Optional[str] = None
         self._enforced_total: int = 0
         self._ev_dtek_only: bool = bool(cfg.ev_charger.dtek_only) if cfg.ev_charger else True
+        self._ev_night_only: bool = bool(cfg.ev_charger.night_only) if cfg.ev_charger else False
         self._load_persisted_state()
         # Mode known before this process started (used by the monitor to keep durations across restarts)
         self._boot_code: Optional[str] = self._last_state_code
         self._boot_since_ts: int = self._state_since_ts
         self._ev_source_a_since_mono: Optional[float] = None
-        self._ev_started_for_current_a: bool = self._boot_code == "SOURCE_A"
+        self._ev_started_for_current_a: bool = self._boot_code == "SOURCE_A" and not self._ev_night_only
         self._ev_last_status: Dict[str, Any] = {}
         self._bg_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
@@ -875,6 +882,8 @@ class AtsClient:
             self._enforced_total = int(data.get("enforced_total") or 0)
             if "ev_dtek_only" in data and isinstance(data["ev_dtek_only"], bool):
                 self._ev_dtek_only = data["ev_dtek_only"]
+            if "ev_night_only" in data and isinstance(data["ev_night_only"], bool):
+                self._ev_night_only = data["ev_night_only"]
         except Exception as exc:
             log.warning("Не удалось прочитать состояние АВР %s: %s", path, exc)
 
@@ -891,6 +900,7 @@ class AtsClient:
                         "since_ts": self._state_since_ts,
                         "enforced_total": self._enforced_total,
                         "ev_dtek_only": self._ev_dtek_only,
+                        "ev_night_only": self._ev_night_only,
                     },
                     f,
                 )
@@ -901,11 +911,15 @@ class AtsClient:
     def is_ev_dtek_only(self) -> bool:
         return bool(self._ev_dtek_only)
 
+    def is_ev_night_only(self) -> bool:
+        return bool(self._ev_night_only)
+
     def set_ev_dtek_only(self, enabled: bool) -> bool:
         self._ev_dtek_only = bool(enabled)
         if not self._ev_dtek_only:
             self._ev_source_a_since_mono = None
-            self._ev_started_for_current_a = False
+            if not self._ev_night_only:
+                self._ev_started_for_current_a = False
         else:
             # If currently on Source A, don't auto-start unexpectedly unless it was off -> on transition
             if self._last_raw and self._last_raw.get("active_source") == "A":
@@ -914,8 +928,24 @@ class AtsClient:
         self._save_persisted_state()
         return self._ev_dtek_only
 
-    def reconcile_ev_charger_sync(self, raw: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Enforce DTEK-only charging policy: turn OFF when not on Source A, turn ON 5 min after Source A."""
+    def set_ev_night_only(self, enabled: bool) -> bool:
+        self._ev_night_only = bool(enabled)
+        if not self._ev_night_only and not self._ev_dtek_only:
+            self._ev_started_for_current_a = False
+        self._save_persisted_state()
+        return self._ev_night_only
+
+    @staticmethod
+    def _is_night_tariff_now(now_dt: Optional[dt.datetime] = None) -> bool:
+        cur = now_dt or dt.datetime.now().astimezone()
+        return cur.hour >= 23 or cur.hour < 7
+
+    def reconcile_ev_charger_sync(
+        self,
+        raw: Optional[Dict[str, Any]] = None,
+        now_dt: Optional[dt.datetime] = None,
+    ) -> Dict[str, Any]:
+        """Enforce EV charging policies: DTEK-only (with 5-min delay) and/or night tariff (23:00-07:00)."""
         spec = self.cfg.ev_charger
         if spec is None or not spec.enabled:
             return {}
@@ -925,26 +955,39 @@ class AtsClient:
             return dict(self._ev_last_status)
 
         target_on: Optional[bool] = None
-        if self._ev_dtek_only:
-            is_dtek = raw.get("active_source") == "A"
-            if not is_dtek:
+        if not self._ev_dtek_only and not self._ev_night_only:
+            self._ev_source_a_since_mono = None
+            self._ev_started_for_current_a = False
+        else:
+            dtek_present = raw.get("active_source") == "A"
+            if self._ev_dtek_only:
+                if not dtek_present:
+                    self._ev_source_a_since_mono = None
+                    dtek_ready = False
+                else:
+                    now_m = time.monotonic()
+                    if self._ev_source_a_since_mono is None:
+                        self._ev_source_a_since_mono = now_m
+                    dtek_ready = (now_m - self._ev_source_a_since_mono) >= spec.start_delay_sec
+            else:
                 self._ev_source_a_since_mono = None
+                dtek_ready = True
+
+            night_ok = (not self._ev_night_only) or self._is_night_tariff_now(now_dt)
+
+            if (self._ev_dtek_only and not dtek_present) or (self._ev_night_only and not night_ok):
                 self._ev_started_for_current_a = False
                 target_on = False
-            else:
-                now_m = time.monotonic()
-                if self._ev_source_a_since_mono is None:
-                    self._ev_source_a_since_mono = now_m
+            elif dtek_ready and night_ok:
                 if not self._ev_started_for_current_a:
-                    if (now_m - self._ev_source_a_since_mono) >= spec.start_delay_sec:
-                        target_on = True
-                        self._ev_started_for_current_a = True
+                    target_on = True
+                    self._ev_started_for_current_a = True
 
         status = _sync_ev_charger_device(spec, target_on=target_on)
         if target_on is False and status.get("online"):
-            log.info("Зарядка авто (%s): выключена (нет DTEK)", spec.ip)
+            log.info("Зарядка авто (%s): выключена (ограничение DTEK/ночной тариф)", spec.ip)
         elif target_on is True and status.get("online"):
-            log.info("Зарядка авто (%s): включена (DTEK стабилен >= %dс)", spec.ip, spec.start_delay_sec)
+            log.info("Зарядка авто (%s): включена (условия DTEK/ночной тариф выполнены)", spec.ip)
         elif status.get("error"):
             log.debug("Зарядка авто (%s) недоступна: %s", spec.ip, status["error"])
         self._ev_last_status = status
@@ -1074,6 +1117,7 @@ class AtsClient:
             ev_snap: Dict[str, Any] = {
                 "configured": True,
                 "dtek_only": bool(self._ev_dtek_only),
+                "night_only": bool(self._ev_night_only),
                 "online": bool(self._ev_last_status.get("online")),
                 "on": self._ev_last_status.get("on"),
                 "work_state": self._ev_last_status.get("work_state"),
