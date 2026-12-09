@@ -132,7 +132,8 @@ export function renderAtsSection(ats) {
         stateParts.push("Зарядка: Выкл");
       }
       if (ev.dtek_only && ev.wait_sec && ev.wait_sec > 0) {
-        stateParts.push(`включится через ${formatUptime(ev.wait_sec)}`);
+        const waitStr = ev.wait_sec < 60 ? `${ev.wait_sec} сек` : formatUptime(ev.wait_sec);
+        stateParts.push(`включится через ${waitStr}`);
       } else {
         stateParts.push(ev.dtek_only ? "контроль вкл (запуск +5 мин)" : "контроль выкл");
       }

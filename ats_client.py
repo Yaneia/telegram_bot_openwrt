@@ -1104,9 +1104,11 @@ class AtsClient:
         if include_ip and ats_info.get("ip"):
             snap["ats_ip"] = ats_info.get("ip")
         if self.cfg.ev_charger is not None and self.cfg.ev_charger.enabled:
+            night_ok = (not self._ev_night_only) or self._is_night_tariff_now()
             wait_sec: Optional[int] = None
             if (
                 self._ev_dtek_only
+                and night_ok
                 and raw.get("active_source") == "A"
                 and not self._ev_started_for_current_a
                 and self._ev_source_a_since_mono is not None
